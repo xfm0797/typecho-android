@@ -35,9 +35,44 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 ./gradlew testDebugUnitTest
 ```
 
+## 正式签名与 CI 发布
+
+Release 包使用固定正式密钥签名（RSA 2048 / JKS，有效期 10000 年），证书 SHA-256：
+
+`4D:9A:70:5F:F0:66:F0:33:5D:1D:18:D8:EF:EA:95:28:7A:42:66:8C:46:20:72:BB:CB:7C:17:66:85:36:E5:92`
+
+签名参数通过环境变量（CI）或 `local.properties`（本地，已 gitignore）注入，密钥文件不入库：
+
+| 环境变量 | `local.properties` 键 | 说明 |
+| --- | --- | --- |
+| `TYPECHO_KEYSTORE_FILE` | `signing.keystoreFile` | `.jks` 文件路径 |
+| `TYPECHO_STORE_PASSWORD` | `signing.storePassword` | keystore 密码 |
+| `TYPECHO_KEY_ALIAS` | `signing.keyAlias` | 密钥别名（`typecho-release`） |
+| `TYPECHO_KEY_PASSWORD` | `signing.keyPassword` | 密钥密码 |
+
+本地构建正式包：
+
+```bash
+export TYPECHO_KEYSTORE_FILE=/path/to/typecho-release.jks
+export TYPECHO_STORE_PASSWORD=...
+export TYPECHO_KEY_ALIAS=typecho-release
+export TYPECHO_KEY_PASSWORD=...
+./gradlew assembleRelease bundleRelease
+# 产物：app/build/outputs/apk/release/app-release.apk
+#       app/build/outputs/bundle/release/app-release.aab
+```
+
+GitHub Actions（`.github/workflows/build.yml`）：
+
+- 推送 `main` 或发起 PR：编译 Debug 包并运行 48 个单元测试。
+- 推送 `v<versionName>` 标签（如 `v1.0.3`）：先跑测试，再核对标签与 `versionName` 一致、从 Secrets 解码正式密钥、构建并校验 v2/v3 签名，最后创建 Release 上传 APK 与 AAB。
+
+发布前需在仓库 **Settings → Secrets and variables → Actions** 配置 4 个 Secret：`TYPECHO_KEYSTORE_BASE64`（keystore 文件 Base64 文本）、`TYPECHO_STORE_PASSWORD`、`TYPECHO_KEY_ALIAS`、`TYPECHO_KEY_PASSWORD`。缺任意一项时发布任务会明确失败，不会产出未签名包。
+
 当前版本 `1.0.3` 的验证情况：
 
 - `assembleDebug` 构建成功（debug 签名，约 17 MB），0 error / 0 warning。
+- `assembleRelease` / `bundleRelease` 构建成功（正式签名，APK 约 12 MB、AAB 约 11 MB），`apksigner verify` 通过 v2/v3 签名并核验证书指纹。
 - 48 个单元测试全部通过（`XmlRpcTest` 9、`TypechoApiTest` 22、`MarkdownTest` 11、`FormatsTest` 4、`PostStatusTest` 2）。
 - 另在本机用 PHP 8.3 搭建了真实 **Typecho 1.2.1** 站点（SQLite），用 `TypechoApi` 跑通端到端流程：自动探测端点、读取分类、新建 Markdown 文章（前台正确渲染标题/加粗/列表/代码块）、草稿保存与发布、已发布文章原地编辑、正文往返一致、图片上传、文章删除；`xmlrpcMarkdown` 开/关两种服务端配置均验证通过。
 - UI 层未在模拟器/真机上跑过，首次安装后如遇界面问题请结合 Logcat 排查。
@@ -143,7 +178,7 @@ app/src/main/java/com/xfm/typecho/
 
 - 文章列表一次拉取最近 100 篇：`metaWeblog.getRecentPosts` 只有数量参数，没有分页偏移；如需更多文章可在 `PostsViewModel` 中调整 `count`。
 - 暂未实现评论管理、页面（Page）管理和自定义字段编辑。
-- 使用 debug 签名，适合自用安装；如需发布请自行配置 release 签名（`app/build.gradle.kts` 已开启 R8 混淆的默认配置，但未启用 `isMinifyEnabled`）。
+- Release 包已使用正式签名（APK Signature Scheme v2/v3），但未启用 R8 代码压缩（`isMinifyEnabled = false`），安装包体积偏大。
 - Typecho 1.3.0 正式版的 `metaWeblog.editPost` 存在“编辑旧文章会新建一篇”的服务端 Bug（官方后续代码已修复），编辑已有文章若出现重复，请升级服务端。
 - Typecho 1.2.x / 1.3.x 在 `xmlrpcMarkdown=0` 时，`getPostExtended` 会对返回正文执行 `Common::fixHtml()`：若正文最后一个 `<` 之后没有 `>`（例如 Markdown 中的 `1 < 2` 出现在末尾），返回给客户端的正文会被截断。这是服务端行为，客户端无法绕过；遇到时可在站点开启“在 XMLRPC 接口中使用 Markdown 语法”避免，或先在 Web 后台确认正文完整。
 - Typecho 1.2.x 开启 `xmlrpcMarkdown` 时，客户端写入的文章会存储两个 `<!--markdown-->` 标记（客户端一个 + 服务端一个），前台渲染与客户端读写均正常，但在 Web 后台的文章编辑框中会看到多出一行 `<!--markdown-->`，属已知现象。

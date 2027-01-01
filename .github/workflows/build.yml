@@ -1,0 +1,153 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# tag 发布需要创建 Release 并上传安装包
+permissions:
+  contents: write
+
+jobs:
+  # ===== 编译与单元测试 =====
+  test:
+    name: 编译与单元测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 设置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 设置 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 Android SDK Platform 35 与 Build-Tools 35.0.0
+        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 编译 Debug 包
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: 运行单元测试
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: 汇总单元测试结果
+        if: always()
+        run: |
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            grep -h '<testsuite ' app/build/test-results/testDebugUnitTest/*.xml || true
+          fi
+
+  # ===== 正式签名与发布（仅 tag v*） =====
+  release:
+    name: 正式签名与发布
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验标签与版本号一致
+        run: |
+          set -euo pipefail
+          version=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then
+            echo "::error::标签 ${GITHUB_REF_NAME} 与 versionName ${version} 不一致"
+            exit 1
+          fi
+          echo "版本校验通过：${version}"
+
+      - name: 设置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 设置 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 Android SDK Platform 35 与 Build-Tools 35.0.0
+        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # 需要仓库 Secrets：TYPECHO_KEYSTORE_BASE64 / TYPECHO_STORE_PASSWORD /
+      # TYPECHO_KEY_ALIAS / TYPECHO_KEY_PASSWORD，缺失时明确失败而非产出未签名包。
+      - name: 解码正式签名密钥
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TYPECHO_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.TYPECHO_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.TYPECHO_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.TYPECHO_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "$KEYSTORE_BASE64" ] || missing+=(TYPECHO_KEYSTORE_BASE64)
+          [ -n "$STORE_PASSWORD" ] || missing+=(TYPECHO_STORE_PASSWORD)
+          [ -n "$KEY_ALIAS" ] || missing+=(TYPECHO_KEY_ALIAS)
+          [ -n "$KEY_PASSWORD" ] || missing+=(TYPECHO_KEY_PASSWORD)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::缺少 GitHub Actions Secrets：${missing[*]}；请在 Settings → Secrets and variables → Actions 中配置后重跑本 job"
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/typecho-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          echo "TYPECHO_KEYSTORE_FILE=$keystore" >> "$GITHUB_ENV"
+
+      - name: 构建正式签名 APK 与 AAB
+        env:
+          TYPECHO_STORE_PASSWORD: ${{ secrets.TYPECHO_STORE_PASSWORD }}
+          TYPECHO_KEY_ALIAS: ${{ secrets.TYPECHO_KEY_ALIAS }}
+          TYPECHO_KEY_PASSWORD: ${{ secrets.TYPECHO_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease bundleRelease --no-daemon
+
+      - name: 校验正式签名
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs \
+            app/build/outputs/apk/release/app-release.apk | tee /tmp/apksigner.log
+          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' /tmp/apksigner.log
+          grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' /tmp/apksigner.log
+          grep -q 'DN: CN=XFM, OU=Typecho Android, O=XFM, C=CN' /tmp/apksigner.log
+          grep -qi '4d9a705ff066f0335d1d18d8efea95287a42668c462072bbcb7c17668536e592' /tmp/apksigner.log
+
+      - name: 准备发布产物
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/typecho-android-${GITHUB_REF_NAME}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/typecho-android-${GITHUB_REF_NAME}.aab"
+
+      - name: 创建 Release 并上传
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Typecho Android ${{ github.ref_name }}
+          body: |
+            详见 [README 更新记录](./README.md#更新记录)。
+
+            - 正式签名证书 SHA-256：`4D:9A:70:5F:F0:66:F0:33:5D:1D:18:D8:EF:EA:95:28:7A:42:66:8C:46:20:72:BB:CB:7C:17:66:85:36:E5:92`
+            - APK 可直接安装，AAB 用于应用商店发布。
+          draft: false
+          prerelease: false
+          files: |
+            dist/*.apk
+            dist/*.aab
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 清理临时密钥
+        if: always()
+        run: rm -f "$RUNNER_TEMP/typecho-release.jks"
