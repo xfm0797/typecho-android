@@ -12,6 +12,7 @@
 | 文章编辑 | 新建 / 编辑、Markdown 工具条、分类多选、标签、Slug、状态、允许评论/引用、插入 `<!--more-->` 摘要分割线 |
 | 媒体上传 | 从相册选图上传到 Typecho 媒体库，并自动把图片 Markdown 插入到光标处 |
 | 文章删除 | 列表页和详情页均可删除，带二次确认 |
+| 自动更新 | 启动自动检查 GitHub Release 更新清单，手动入口在首页顶栏；下载后校验 SHA-256，通过系统安装器升级 |
 
 ## 环境要求
 
@@ -29,7 +30,7 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 
 也可以直接用 Android Studio（Ladybug 及以上）打开项目根目录运行。
 
-运行单元测试（XML-RPC 编解码、Typecho API 协议交互、Markdown 渲染与安全净化、状态核验、图片格式识别，共 48 个用例）：
+运行单元测试（XML-RPC 编解码、Typecho API 协议交互、Markdown 渲染与安全净化、状态核验、图片格式识别、更新清单解析与安装包校验，共 57 个用例）：
 
 ```bash
 ./gradlew testDebugUnitTest
@@ -64,20 +65,36 @@ export TYPECHO_KEY_PASSWORD=...
 
 GitHub Actions（`.github/workflows/build.yml`）：
 
-- 推送 `main` 或发起 PR：编译 Debug 包并运行 48 个单元测试。
-- 推送 `v<versionName>` 标签（如 `v1.0.3`）：先跑测试，再核对标签与 `versionName` 一致、从 Secrets 解码正式密钥、构建并校验 v2/v3 签名，最后创建 Release 上传 APK 与 AAB。
+- 推送 `main` 或发起 PR：编译 Debug 包并运行 57 个单元测试。
+- 推送 `v<versionName>` 标签（如 `v1.1.0`）：先跑测试，再核对标签与 `versionName` 一致、从 Secrets 解码正式密钥、构建并校验 v2/v3 签名，生成 `latest.json` 后创建 Release 上传 APK、AAB 与更新清单。
 
 发布前需在仓库 **Settings → Secrets and variables → Actions** 配置 4 个 Secret：`TYPECHO_KEYSTORE_BASE64`（keystore 文件 Base64 文本）、`TYPECHO_STORE_PASSWORD`、`TYPECHO_KEY_ALIAS`、`TYPECHO_KEY_PASSWORD`。缺任意一项时发布任务会明确失败，不会产出未签名包。
 
-当前版本 `1.0.3` 的验证情况：
+## 自动更新
+
+应用从 `https://github.com/xfm0797/typecho-android/releases/latest/download/latest.json` 读取更新清单（由 CI 在发布 Release 时生成并附到同一 Release），包含 `versionCode`、`versionName`、`apkUrl`、`apkSize`、`sha256`、`releaseNotes`、`publishedAt`。
+
+- 启动时自动检查（6 小时内不重复；点「稍后」跳过的版本不再自动提示），首页顶栏提供手动「检查更新」入口。
+- 仅当清单中的 `versionCode` 高于当前版本时提示；下载地址限定在 `https://github.com/xfm0797/typecho-android/releases/download/` 前缀下，下载时流式计算 SHA-256 并与清单比对，不匹配则删除临时文件。
+- Android 8+ 安装非商店 APK 需允许「安装未知应用」：未授权时弹窗提供「前往授权」与「已授权，安装」，通过 FileProvider 调起系统安装器。
+
+当前版本 `1.1.0` 的验证情况：
 
 - `assembleDebug` 构建成功（debug 签名，约 17 MB），0 error / 0 warning。
 - `assembleRelease` / `bundleRelease` 构建成功（正式签名，APK 约 12 MB、AAB 约 11 MB），`apksigner verify` 通过 v2/v3 签名并核验证书指纹。
-- 48 个单元测试全部通过（`XmlRpcTest` 9、`TypechoApiTest` 22、`MarkdownTest` 11、`FormatsTest` 4、`PostStatusTest` 2）。
+- 57 个单元测试全部通过（`XmlRpcTest` 9、`TypechoApiTest` 22、`MarkdownTest` 11、`FormatsTest` 4、`PostStatusTest` 2、`UpdateCheckerTest` 9）。
 - 另在本机用 PHP 8.3 搭建了真实 **Typecho 1.2.1** 站点（SQLite），用 `TypechoApi` 跑通端到端流程：自动探测端点、读取分类、新建 Markdown 文章（前台正确渲染标题/加粗/列表/代码块）、草稿保存与发布、已发布文章原地编辑、正文往返一致、图片上传、文章删除；`xmlrpcMarkdown` 开/关两种服务端配置均验证通过。
 - UI 层未在模拟器/真机上跑过，首次安装后如遇界面问题请结合 Logcat 排查。
 
 ## 更新记录
+
+### 1.1.0 — 自动更新
+
+| 类别 | 内容 |
+| --- | --- |
+| 自动更新 | 首页顶栏新增「检查更新」入口，启动时自动检查（6 小时节流、可跳过该版本）；读取 Release 的 `latest.json` 获取版本信息与更新说明 |
+| 安全 | 下载地址前缀白名单约束；流式校验 SHA-256，失败即删除临时文件；通过 FileProvider 调起系统安装器并引导未知来源授权 |
+| CI | 发布任务自动生成 `latest.json`（版本号、APK 地址、大小、SHA-256、更新说明）并随安装包上传 |
 
 ### 1.0.3 — 第二轮代码评审与优化
 
