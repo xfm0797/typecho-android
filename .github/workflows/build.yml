@@ -155,6 +155,47 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "dist/typecho-android-${GITHUB_REF_NAME}.apk"
           cp app/build/outputs/bundle/release/app-release.aab "dist/typecho-android-${GITHUB_REF_NAME}.aab"
 
+      # 客户端自动更新读取 /releases/latest/download/latest.json
+      - name: 生成更新清单 latest.json
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, re
+          tag = os.environ["GITHUB_REF_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          gradle = open("app/build.gradle.kts", encoding="utf-8").read()
+          code = int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1))
+          name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle).group(1)
+          apk = f"dist/typecho-android-{tag}.apk"
+          sha = hashlib.sha256()
+          with open(apk, "rb") as f:
+              for chunk in iter(lambda: f.read(65536), b""):
+                  sha.update(chunk)
+          readme = open("README.md", encoding="utf-8").read()
+          section = re.search(
+              r"^###\s+" + re.escape(name) + r"\b[^\n]*\n(.*?)(?=^###\s|^##\s|\Z)",
+              readme, re.M | re.S
+          )
+          notes = "详见 README 更新记录"
+          if section:
+              lines = [ln.strip() for ln in section.group(1).splitlines()
+                       if ln.strip() and not ln.strip().startswith("|---")]
+              if lines:
+                  notes = "\n".join(ln.replace("|", "·").strip(" ·") for ln in lines[:6])[:400]
+          manifest = {
+              "versionCode": code,
+              "versionName": name,
+              "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/{os.path.basename(apk)}",
+              "apkSize": os.path.getsize(apk),
+              "sha256": sha.hexdigest(),
+              "releaseNotes": notes,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("dist/latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+
       - name: 创建 Release 并上传
         uses: softprops/action-gh-release@v2
         with:
@@ -169,6 +210,7 @@ jobs:
           files: |
             dist/*.apk
             dist/*.aab
+            dist/latest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
