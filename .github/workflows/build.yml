@@ -44,6 +44,9 @@ jobs:
       - name: 配置 Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: 赋予 gradlew 执行权限
+        run: chmod +x gradlew
+
       - name: 编译 Debug 包
         run: ./gradlew assembleDebug --no-daemon
 
@@ -100,6 +103,9 @@ jobs:
 
       - name: 配置 Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: 赋予 gradlew 执行权限
+        run: chmod +x gradlew
 
       # 需要仓库 Secrets：TYPECHO_KEYSTORE_BASE64 / TYPECHO_STORE_PASSWORD /
       # TYPECHO_KEY_ALIAS / TYPECHO_KEY_PASSWORD，缺失时明确失败而非产出未签名包。
