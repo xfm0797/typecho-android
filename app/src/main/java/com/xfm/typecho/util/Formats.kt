@@ -37,6 +37,13 @@ object Formats {
         return if (text.length > maxLength) text.take(maxLength).trimEnd() + "…" else text
     }
 
+    /** 格式化安装包大小。 */
+    fun formatBytes(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+
     /** 通过文件头魔数识别支持的图片格式，避免依赖系统返回的 MIME（可能缺失或错误）。 */
     fun detectImageMime(bytes: ByteArray): String? {
         if (bytes.size < 12) return null

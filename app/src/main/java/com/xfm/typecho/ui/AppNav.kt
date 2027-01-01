@@ -1,7 +1,11 @@
 package com.xfm.typecho.ui
 
+import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -12,7 +16,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.xfm.typecho.AppContainer
+import com.xfm.typecho.BuildConfig
 import com.xfm.typecho.TypechoApp
+import com.xfm.typecho.ui.update.UpdateDialog
+import com.xfm.typecho.ui.update.UpdateViewModel
+import com.xfm.typecho.util.openInstallPermissionSettings
 import com.xfm.typecho.ui.detail.PostDetailScreen
 import com.xfm.typecho.ui.detail.PostDetailViewModel
 import com.xfm.typecho.ui.editor.EditorScreen
@@ -54,6 +62,19 @@ inline fun <reified VM : ViewModel> appViewModel(
 @Composable
 fun AppNav() {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    val updateVm: UpdateViewModel = appViewModel {
+        UpdateViewModel(it.updateChecker, it.appContext, BuildConfig.VERSION_CODE)
+    }
+    val updateState by updateVm.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) { updateVm.autoCheck() }
+    LaunchedEffect(updateState.toastMessage) {
+        updateState.toastMessage?.let { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            updateVm.clearToast()
+        }
+    }
 
     NavHost(navController = navController, startDestination = Routes.SITES) {
         composable(Routes.SITES) {
@@ -62,7 +83,9 @@ fun AppNav() {
                 vm = vm,
                 onAdd = { navController.navigate(Routes.siteEdit(null)) },
                 onEdit = { id -> navController.navigate(Routes.siteEdit(id)) },
-                onOpen = { id -> navController.navigate(Routes.posts(id)) }
+                onOpen = { id -> navController.navigate(Routes.posts(id)) },
+                onCheckUpdate = { updateVm.check(manual = true) },
+                checkingUpdate = updateState.checking
             )
         }
 
@@ -140,4 +163,9 @@ fun AppNav() {
             )
         }
     }
+
+    UpdateDialog(
+        vm = updateVm,
+        onOpenInstallSettings = { openInstallPermissionSettings(context) }
+    )
 }

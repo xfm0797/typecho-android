@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -65,7 +66,9 @@ fun SitesScreen(
     vm: SitesViewModel,
     onAdd: () -> Unit,
     onEdit: (String) -> Unit,
-    onOpen: (String) -> Unit
+    onOpen: (String) -> Unit,
+    onCheckUpdate: () -> Unit = {},
+    checkingUpdate: Boolean = false
 ) {
     val sites by vm.sites.collectAsStateWithLifecycle()
     var deleteTarget by remember { mutableStateOf<Site?>(null) }
@@ -74,6 +77,11 @@ fun SitesScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Typecho 客户端", fontWeight = FontWeight.SemiBold) },
+                actions = {
+                    IconButton(onClick = onCheckUpdate, enabled = !checkingUpdate) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = "检查更新")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 )
